@@ -1,0 +1,252 @@
+# ---------------------------------------------------------------------------
+# Post-retrieval classification rules. These decide what enters the database.
+# Patterns are case-insensitive regexes matched against the concatenated
+# searchable text of a record (title + summary + assay/platform/protocol fields).
+# ---------------------------------------------------------------------------
+
+# --- Step 1: is the record disease-relevant? -------------------------------
+# Groups must be non-capturing: `re.findall` returns groups instead of whole
+# matches, which would put fragments like "sis" in disease_terms_matched.
+disease_patterns:
+  psoriasis: '\bpsoria(?:sis|tic|siform)\b|\bpsoriasis vulgaris\b|\bplaque psoriasis\b|\bguttate psoriasis\b|\bpustular psoriasis\b|\bpalmoplantar pustulosis\b|\bGPP\b'
+  hidradenitis_suppurativa: '\bhidradenitis\b|\bacne inversa\b|\bverneuil'
+  psoriatic_arthritis: '\bpsoriatic arthritis\b|\bpsoriatic arthropathy\b|\bPsA\b'
+  psoriasis_model: '\bimiquimod\b|\bIMQ[- ]induced\b|\bpsoriasiform dermatitis\b|\bIL-?23 (?:injection|induced)\b|\bK14-VEGF\b|\bK5\.Stat3C\b|\bIL36RN\b|\bDITRA\b|\bCARD14\b'
+
+# Records whose only disease hit comes from these contexts are demoted to the
+# manual review queue rather than auto-accepted (they usually mention the disease
+# as a comparator, a drug indication, or in a citation).
+#
+# `{DISEASE}` is expanded at load time into an alternation of every disease pattern.
+# Writing the literal word "psoriasis" here instead would silently exempt HS: the
+# mouse wound-healing study GSE141814 says "In the human skin condition Hidradenitis
+# suppurativa, phagocytosis of SFRP4 ..." — the same comparative aside as "such as
+# psoriasis", but it was auto-accepted as an HS dataset until these rules became
+# disease-agnostic.
+#
+# Only *clearly comparative* constructions belong here. Do not add the definitional
+# opener ("psoriasis is a chronic inflammatory skin disease") — that sentence begins
+# the abstract of nearly every genuine psoriasis paper.
+disease_context_demote:
+  - 'compared (?:with|to) (?:other )?(?:inflammatory )?(?:skin )?(?:diseases|disorders)'
+  - 'such as (?:[\w\s,-]{0,40}?)?{DISEASE}'
+  - 'including {DISEASE}'
+  - 'e\.?g\.?,? {DISEASE}'
+  - 'other inflammatory skin (?:diseases|disorders)'
+  - 'in the (?:human )?(?:skin )?(?:condition|disease|disorder)s? {DISEASE}'
+  - '(?:as (?:seen|observed|reported) in|analogous to|reminiscent of|relevant to) {DISEASE}'
+  - '{DISEASE}[,;]? (?:among|and) other (?:inflammatory )?(?:skin )?(?:diseases|disorders|conditions)'
+
+# --- Step 2: is it single-cell? -------------------------------------------
+# Each entry: regex -> (data_modality, technology_label, tier).
+# tier `high`   = unambiguous single-cell/single-nucleus resolution
+# tier `medium` = single-cell adjacent, resolution depends on protocol details
+# tier `spatial`= spatially resolved; single-cell only for imaging-based platforms
+single_cell_patterns:
+  - pattern: '\bscRNA[- ]?seq\b|\bsingle[- ]cell RNA[- ]?(seq|sequencing)\b|\bsingle cell transcriptom'
+    modality: scRNA-seq
+    technology: null
+    tier: high
+  - pattern: '\bsnRNA[- ]?seq\b|\bsingle[- ]nucleus RNA[- ]?(seq|sequencing)\b|\bsingle nuclei RNA\b'
+    modality: snRNA-seq
+    technology: null
+    tier: high
+  - pattern: '\bscATAC[- ]?seq\b|\bsingle[- ]cell ATAC\b'
+    modality: scATAC-seq
+    technology: null
+    tier: high
+  - pattern: '\bsnATAC[- ]?seq\b|\bsingle[- ]nucleus ATAC\b'
+    modality: snATAC-seq
+    technology: null
+    tier: high
+  - pattern: '\bmultiome\b|\bmulti-?ome\b|\bjoint (RNA|ATAC).{0,20}(ATAC|RNA)\b'
+    modality: single-cell multiome (RNA+ATAC)
+    technology: 10x Multiome
+    tier: high
+  - pattern: '\bCITE[- ]?seq\b|\bREAP[- ]?seq\b|\bTotalSeq\b|\bAbSeq\b'
+    modality: CITE-seq (scRNA + surface protein)
+    technology: null
+    tier: high
+  - pattern: '\bsingle[- ]cell (TCR|BCR|immune repertoire)\b|\bscTCR\b|\bscBCR\b|\bVDJ\b|\bTCR[- ]?seq\b.{0,40}single'
+    modality: single-cell TCR/BCR repertoire
+    technology: 10x Immune Profiling
+    tier: high
+  - pattern: '\bCyTOF\b|\bmass cytometry\b|\bimaging mass cytometry\b|\bIMC\b|\bCODEX\b|\bCyCIF\b'
+    modality: single-cell proteomics (mass/imaging cytometry)
+    technology: null
+    tier: high
+  - pattern: '\bsingle[- ]cell (proteom|metabolom|lipidom)'
+    modality: single-cell proteomics/metabolomics
+    technology: null
+    tier: high
+  - pattern: '\bsingle[- ]cell\b|\bsingle cell\b|\bsingle[- ]nucle(us|i)\b'
+    modality: single-cell (unspecified)
+    technology: null
+    tier: medium
+  - pattern: '\bVisium\b|\bspatial transcriptom|\bGeoMx\b|\bSlide[- ]?seq\b|\bStereo[- ]?seq\b|\bDBiT[- ]?seq\b'
+    modality: spatial transcriptomics (spot/region-resolved)
+    technology: null
+    tier: spatial
+  - pattern: '\bXenium\b|\bMERFISH\b|\bCosMx\b|\bseqFISH\b|\bMERSCOPE\b'
+    modality: spatial transcriptomics (single-cell resolved)
+    technology: null
+    tier: high
+
+# Platform / chemistry strings -> normalized technology label. First match wins.
+technology_patterns:
+  - pattern: "10x.{0,15}3'.{0,10}v3|Chromium.{0,20}3'.{0,10}v3|10xv3|3' v3|3prime v3"
+    label: "10x Genomics Chromium 3' v3"
+  - pattern: "10x.{0,15}3'.{0,10}v2|Chromium.{0,20}3'.{0,10}v2|10xv2|3' v2"
+    label: "10x Genomics Chromium 3' v2"
+  - pattern: "10x.{0,15}5'|Chromium.{0,20}5'|10x5prime|5' gene expression"
+    label: "10x Genomics Chromium 5'"
+  - pattern: '10x Multiome|Chromium Multiome|Single Cell Multiome'
+    label: 10x Genomics Chromium Multiome
+  # Narrow window: a wide `.{0,20}` bridges unrelated words in concatenated
+  # metadata (e.g. "Chromium 3' v3 and snATAC" mislabelled as a scATAC kit).
+  - pattern: '10x.{0,8}(?:sc)?ATAC|Chromium.{0,8}(?:sc)?ATAC|Single Cell ATAC'
+    label: 10x Genomics Chromium scATAC
+  - pattern: '\b10x\b|\b10X\b|Chromium'
+    label: 10x Genomics Chromium (version unspecified)
+  - pattern: 'Smart[- ]?seq2'
+    label: Smart-seq2
+  - pattern: 'Smart[- ]?seq'
+    label: Smart-seq
+  - pattern: 'Drop[- ]?seq'
+    label: Drop-seq
+  - pattern: 'inDrop'
+    label: inDrop
+  - pattern: 'CEL[- ]?seq2'
+    label: CEL-Seq2
+  - pattern: 'CEL[- ]?seq'
+    label: CEL-Seq
+  - pattern: 'MARS[- ]?seq'
+    label: MARS-seq
+  - pattern: 'SPLiT[- ]?seq'
+    label: SPLiT-seq
+  - pattern: 'sci[- ]?RNA[- ]?seq'
+    label: sci-RNA-seq
+  - pattern: 'Seq[- ]?Well'
+    label: Seq-Well
+  - pattern: 'BD Rhapsody'
+    label: BD Rhapsody
+  - pattern: 'Parse Bio'
+    label: Parse Biosciences Evercode
+  - pattern: 'Fluidigm C1|\bC1 '
+    label: Fluidigm C1
+  - pattern: 'Visium'
+    label: 10x Genomics Visium
+  - pattern: 'Xenium'
+    label: 10x Genomics Xenium
+  - pattern: 'MERFISH|MERSCOPE'
+    label: MERFISH
+  - pattern: 'CosMx'
+    label: NanoString CosMx
+  - pattern: 'GeoMx'
+    label: NanoString GeoMx DSP
+  - pattern: 'CyTOF|Helios|mass cytometry'
+    label: Mass cytometry (CyTOF)
+
+# Non-single-cell modalities, recorded for context on multi-assay studies.
+bulk_modality_patterns:
+  - pattern: '\bbulk RNA[- ]?seq\b|\bRNA[- ]?seq\b'
+    label: bulk RNA-seq
+  - pattern: '\bmicroarray\b|Affymetrix|Illumina Bead|Agilent.{0,20}array'
+    label: microarray
+  - pattern: '\bATAC[- ]?seq\b'
+    label: bulk ATAC-seq
+  - pattern: '\bChIP[- ]?seq\b'
+    label: ChIP-seq
+  - pattern: '\bwhole[- ]exome\b|\bWES\b'
+    label: whole-exome sequencing
+  - pattern: '\bwhole[- ]genome sequencing\b|\bWGS\b'
+    label: whole-genome sequencing
+  - pattern: '\bmethylation\b|\bRRBS\b|\bWGBS\b|EPIC array'
+    label: DNA methylation
+  - pattern: '\b16S\b|\bmetagenom|\bshotgun metagenom|\bmicrobiom'
+    label: microbiome
+  - pattern: '\bproteom|\bmass spectrometry\b|\bOlink\b|\bSOMAscan\b'
+    label: bulk proteomics
+  - pattern: '\bTCR[- ]?seq\b|\bBCR[- ]?seq\b|\brepertoire sequencing\b'
+    label: bulk immune repertoire
+
+# Tissue vocabulary, for the sample_info / tissue columns.
+tissue_patterns:
+  - pattern: '\blesional\b(?!.{0,10}non)|\bplaque\b|\blesion skin\b'
+    label: lesional skin
+  - pattern: '\bnon[- ]?lesional\b|\buninvolved\b|\bperilesional\b'
+    label: non-lesional skin
+  - pattern: '\bhealthy (control )?skin\b|\bnormal skin\b'
+    label: healthy skin
+  - pattern: '\bskin\b|\bepidermis\b|\bdermis\b|\bcutaneous\b'
+    label: skin
+  - pattern: '\bPBMC\b|\bperipheral blood\b|\bwhole blood\b|\bblood\b'
+    label: blood/PBMC
+  - pattern: '\bsynovi'
+    label: synovium/synovial fluid
+  - pattern: '\btunnel\b|\bsinus tract\b|\bfistula\b'
+    label: HS tunnel/sinus tract
+  - pattern: '\bnail\b'
+    label: nail
+  - pattern: '\bscalp\b'
+    label: scalp
+  - pattern: '\bgut\b|\bintestin|\bcolon\b'
+    label: intestine
+  - pattern: '\blymph node\b'
+    label: lymph node
+
+# Species detection for records whose metadata lacks an organism field.
+species_patterns:
+  - pattern: '\bHomo sapiens\b|\bhuman\b|\bpatients?\b'
+    label: Homo sapiens
+  - pattern: '\bMus musculus\b|\bmouse\b|\bmice\b|\bmurine\b'
+    label: Mus musculus
+  - pattern: '\bRattus norvegicus\b|\brats?\b'
+    label: Rattus norvegicus
+  - pattern: '\bMacaca\b|\bmacaque\b|\brhesus\b|\bcynomolgus\b'
+    label: Macaca spp.
+  - pattern: '\bSus scrofa\b|\bpigs?\b|\bporcine\b|\bminipig\b'
+    label: Sus scrofa
+  - pattern: '\bCanis\b|\bdogs?\b|\bcanine\b'
+    label: Canis lupus familiaris
+  - pattern: '\bDanio rerio\b|\bzebrafish\b'
+    label: Danio rerio
+
+# Titles that name a *publication artefact* — a figure panel, a supplementary table,
+# a listing of somebody else's accessions — rather than a dataset. Common in Figshare
+# and Zenodo, which host journal supplements alongside real data.
+# These records are still written to `datasets`, because the file behind
+# "Data Sheet 1_Single-Cell RNA Sequencing Reveals..." is frequently the actual
+# processed matrix. They are flagged `review_required` so a curator confirms data is
+# present before the record is used. Matched against the title only, never the summary.
+supplementary_artefact_patterns:
+  - '^\s*(?:data[_ ]?sheet|table|image|figure|fig|supplement\w*|additional file|appendix|presentation|video|audio)\s*[_\-. 0-9]'
+  - '\bdetails? of\b.{0,40}\b(?:datasets?|accessions?|studies|samples)\b'
+  - '\blist of\b.{0,40}\b(?:datasets?|accessions?|studies|samples)\b'
+  - '\b(?:summary|characteristics) of (?:the )?(?:included )?(?:studies|datasets)\b'
+
+# --- Step 3: acceptance policy --------------------------------------------
+acceptance:
+  # A record is written to the `datasets` table when it is disease-relevant AND
+  # matches a single-cell tier in `include_tiers`. Everything else disease-relevant
+  # goes to the `screened_out` table so the decision is auditable, never silent.
+  include_tiers: [high, medium]
+  # Spot-based spatial assays (Visium/GeoMx) are not single-cell. They are kept
+  # in `screened_out` with reason `spatial_not_single_cell` unless the record also
+  # matches a `high` tier pattern. Flip to true to include them in `datasets`.
+  include_spot_spatial: false
+  # `medium`-tier hits (bare "single cell" wording, no named chemistry) are written
+  # to `datasets` but flagged for human confirmation.
+  flag_medium_for_review: true
+  # Minimum confidence written to `datasets`; see docs/WORKFLOW.md for scoring.
+  min_confidence: 0.40
+
+confidence_weights:
+  disease_in_title: 0.30
+  disease_in_summary: 0.15
+  sc_tier_high: 0.40
+  sc_tier_medium: 0.15
+  named_technology: 0.15
+  sample_count_known: 0.05
+  publication_linked: 0.05
+  demote_context_only: -0.35

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Harvest cache and raw payloads (28 MB; regenerate with `psohs harvest`)
+data/raw/_cache/
+data/raw/**/*.json.gz
+
+# Derived stage files. `records.jsonl` + `links.json` + `provenance.json` ARE committed:
+# they are the harvest snapshot, and with them a bare clone can run
+# `classify -> load -> curate -> export -> report` with zero network access, which is
+# what makes a past run's classification reproducible after the live APIs have moved on.
+# These two are regenerated from that snapshot in seconds, so committing them would only
+# add 11 MB of churn per rule change.
+data/interim/classified.jsonl
+data/interim/screened_out.jsonl
+
+# Run log (regenerated on every harvest)
+harvest.log
+
+# Local secrets (ImmPort / dbGaP / Synapse credentials)
+.env
+config/secrets.yaml
+
+# OS
+.DS_Store
+Thumbs.db

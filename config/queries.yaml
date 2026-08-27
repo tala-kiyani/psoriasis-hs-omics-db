@@ -1,0 +1,297 @@
+# ---------------------------------------------------------------------------
+# Search vocabulary and per-repository query definitions.
+# Everything the harvester sends to a remote API is declared here, so a run is
+# fully described by this file + the git commit. Edit here, never in code.
+# ---------------------------------------------------------------------------
+
+vocabulary:
+  # Disease terms. `canonical` is what lands in the database `disease` column.
+  psoriasis:
+    canonical: psoriasis
+    terms:
+      - psoriasis
+      - psoriatic
+      - psoriasiform
+      - "plaque psoriasis"
+      - "psoriasis vulgaris"
+      - "guttate psoriasis"
+      - "pustular psoriasis"
+      - "generalized pustular psoriasis"
+      - "palmoplantar pustulosis"
+      - "erythrodermic psoriasis"
+      - "nail psoriasis"
+      - "scalp psoriasis"
+  hidradenitis_suppurativa:
+    canonical: hidradenitis_suppurativa
+    terms:
+      - "hidradenitis suppurativa"
+      - hidradenitis
+      - "acne inversa"
+      - "Verneuil disease"
+      - "Verneuil's disease"
+  psoriatic_arthritis:
+    # Kept as its own axis: PsA cohorts are frequently blood/synovium, not skin.
+    canonical: psoriatic_arthritis
+    terms:
+      - "psoriatic arthritis"
+      - "psoriatic arthropathy"
+  # Animal-model phrasings that often omit the word "psoriasis" entirely.
+  disease_models:
+    canonical: psoriasis_model
+    terms:
+      - "imiquimod-induced"
+      - "imiquimod induced"
+      - "IMQ-induced"
+      - "psoriasiform dermatitis"
+      - "IL-23 injection"
+      - "K14-VEGF"
+      - "K5.Stat3C"
+      - "IL36RN"
+      - "DITRA"
+      - "CARD14"
+      - "CARD14E138A"
+
+# Single-cell / single-nucleus assay vocabulary. Used both to build queries and
+# (in filters.yaml) to classify records after retrieval.
+single_cell_terms:
+  - "single cell"
+  - "single-cell"
+  - "single nucleus"
+  - "single-nucleus"
+  - "scRNA-seq"
+  - "scRNAseq"
+  - "snRNA-seq"
+  - "scATAC-seq"
+  - "snATAC-seq"
+  - "sc-RNA-seq"
+  - "10x Genomics"
+  - "10X Chromium"
+  - "Chromium"
+  - "CITE-seq"
+  - "Smart-seq"
+  - "Smart-seq2"
+  - "Drop-seq"
+  - "inDrop"
+  - "CEL-Seq"
+  - "MARS-seq"
+  - "SPLiT-seq"
+  - "sci-RNA-seq"
+  - "Seq-Well"
+  - "BD Rhapsody"
+  - "Parse Biosciences"
+  - "Fluidigm C1"
+  - "multiome"
+  - "CyTOF"
+  - "mass cytometry"
+  - "spatial transcriptomics"
+  - "Visium"
+  - "Xenium"
+  - "MERFISH"
+  - "CosMx"
+  - "GeoMx"
+  - "Slide-seq"
+  - "single-cell TCR"
+  - "single-cell BCR"
+
+repositories:
+
+  geo:
+    enabled: true
+    label: GEO
+    # NCBI Entrez `gds` database, restricted to Series (GSE) entry type.
+    # Two complementary strategies, unioned and deduplicated downstream:
+    #   disease_broad -> everything disease-relevant, single-cell decided later
+    #   disease_x_sc  -> disease AND explicit single-cell wording (high precision)
+    entrez_db: gds
+    retmax: 1000
+    queries:
+      - name: disease_broad
+        term: >-
+          (psoriasis[All Fields] OR psoriatic[All Fields] OR psoriasiform[All Fields]
+          OR "hidradenitis suppurativa"[All Fields] OR "acne inversa"[All Fields])
+          AND "gse"[Entry Type]
+      - name: disease_x_singlecell
+        term: >-
+          (psoriasis[All Fields] OR psoriatic[All Fields] OR psoriasiform[All Fields]
+          OR "hidradenitis suppurativa"[All Fields] OR "acne inversa"[All Fields])
+          AND ("single cell"[All Fields] OR "single-cell"[All Fields]
+          OR "single nucleus"[All Fields] OR "single-nucleus"[All Fields]
+          OR scRNA[All Fields] OR snRNA[All Fields] OR scATAC[All Fields]
+          OR "10x Genomics"[All Fields] OR CyTOF[All Fields] OR Visium[All Fields])
+          AND "gse"[Entry Type]
+      - name: model_x_singlecell
+        term: >-
+          ("imiquimod"[All Fields] OR "IL36RN"[All Fields] OR "CARD14"[All Fields]
+          OR "K14-VEGF"[All Fields])
+          AND ("single cell"[All Fields] OR "single-cell"[All Fields] OR scRNA[All Fields])
+          AND "gse"[Entry Type]
+
+  sra:
+    enabled: true
+    label: SRA
+    entrez_db: sra
+    retmax: 3000
+    # SRA is run-level; the connector rolls runs up to study (SRP/PRJ) level.
+    queries:
+      - name: disease_x_singlecell
+        term: >-
+          (psoriasis[All Fields] OR psoriatic[All Fields]
+          OR "hidradenitis suppurativa"[All Fields] OR "acne inversa"[All Fields])
+          AND ("single cell"[All Fields] OR "single-cell"[All Fields]
+          OR "10x Genomics"[All Fields] OR scRNA[All Fields] OR snRNA[All Fields]
+          OR scATAC[All Fields])
+      - name: disease_broad_transcriptomic
+        term: >-
+          (psoriasis[All Fields] OR "hidradenitis suppurativa"[All Fields])
+          AND (RNA-Seq[Strategy] OR ATAC-seq[Strategy])
+
+  bioproject:
+    enabled: true
+    label: BioProject
+    entrez_db: bioproject
+    retmax: 1000
+    # Primary value: surfaces dbGaP-registered and consortium projects that have
+    # no GEO series, which is how controlled-access studies become discoverable.
+    queries:
+      - name: disease_broad
+        term: >-
+          psoriasis[All Fields] OR psoriatic[All Fields]
+          OR "hidradenitis suppurativa"[All Fields] OR "acne inversa"[All Fields]
+
+  biostudies:
+    enabled: true
+    label: BioStudies/ArrayExpress
+    api: https://www.ebi.ac.uk/biostudies/api/v1/search
+    page_size: 100
+    # Each query names its own collection because the two behave very differently:
+    #   collection: arrayexpress -> curated functional-genomics studies (E-MTAB/E-GEOD),
+    #                               small and precise, so a bare disease term is fine.
+    #   collection: all          -> every BioStudies submission incl. paper supplements
+    #                               ("psoriasis" alone returns ~8.8k), so the disease term
+    #                               must be ANDed with single-cell wording.
+    # Quoted phrases are mandatory: unquoted terms are OR-ed by the search backend.
+    # `max_records` bounds the per-query detail fetches (one HTTP call per hit).
+    queries:
+      - name: ae_psoriasis
+        collection: arrayexpress
+        term: '"psoriasis"'
+        max_records: 300
+      - name: ae_hidradenitis
+        collection: arrayexpress
+        term: '"hidradenitis suppurativa" OR "acne inversa"'
+        max_records: 100
+      - name: all_psoriasis_x_singlecell
+        collection: all
+        term: '"psoriasis" AND ("single cell" OR "single-cell" OR "scRNA-seq")'
+        max_records: 200
+      - name: all_hs_x_singlecell
+        collection: all
+        term: '"hidradenitis suppurativa" AND ("single cell" OR "single-cell" OR "scRNA-seq")'
+        max_records: 100
+
+  scea:
+    enabled: true
+    label: Single Cell Expression Atlas
+    api: https://www.ebi.ac.uk/gxa/sc/json/experiments
+    # Endpoint returns the full experiment catalogue; filtering is local, so the
+    # whole atlas is screened rather than trusting a remote free-text search.
+    mode: full_catalogue_scan
+
+  scp:
+    enabled: true
+    label: Single Cell Portal
+    api: https://singlecell.broadinstitute.org/single_cell/api/v1/search
+    queries:
+      - name: psoriasis
+        term: psoriasis
+      - name: hidradenitis
+        term: hidradenitis
+      - name: psoriatic
+        term: psoriatic
+      - name: acne_inversa
+        term: "acne inversa"
+
+  hca:
+    enabled: true
+    label: Human Cell Atlas
+    api: https://service.azul.data.humancellatlas.org/index/projects
+    # Azul caps `size` at 75 and answers HTTP 400 above it (verified 2026-08-26).
+    page_size: 75
+    # HCA has no free-text endpoint; scan the skin/immune-relevant catalogue and
+    # filter locally on disease facets + project titles.
+    mode: full_catalogue_scan
+
+  zenodo:
+    enabled: true
+    label: Zenodo
+    api: https://zenodo.org/api/records
+    # Unauthenticated requests are capped at 25 records/page; 50+ returns HTTP 400
+    # with "Please use authenticated requests to increase the limit to 100"
+    # (verified 2026-08-26). max_pages is raised to keep the same record ceiling.
+    page_size: 25
+    max_pages: 20
+    queries:
+      - name: psoriasis_sc
+        term: 'psoriasis AND ("single cell" OR "single-cell" OR scRNA OR snRNA OR scATAC)'
+      - name: hs_sc
+        term: '("hidradenitis suppurativa" OR "acne inversa")'
+
+  figshare:
+    enabled: true
+    label: Figshare
+    api: https://api.figshare.com/v2/articles
+    page_size: 100
+    max_pages: 5
+    # No `order` key is sent: Figshare rejects `order=relevance` (HTTP 400, valid
+    # values are date/views/shares fields only) and its default ordering is the
+    # relevance ranking anyway.
+    queries:
+      - name: psoriasis_sc
+        term: '"psoriasis" AND "single cell"'
+      - name: hs
+        term: '"hidradenitis suppurativa"'
+
+  synapse:
+    enabled: true
+    label: Synapse
+    api: https://repo-prod.prod.sagebase.org/repo/v1/search
+    page_size: 50
+    max_pages: 4
+    queries:
+      - name: psoriasis
+        term: psoriasis
+      - name: hidradenitis
+        term: hidradenitis
+
+  ega:
+    enabled: true
+    label: EGA
+    api: https://metadata.ega-archive.org
+    page_size: 500
+    max_records: 20000
+    # The EGA metadata API ignores free-text params (verified), so the connector
+    # pages the study + dataset catalogues and filters titles/abstracts locally.
+    mode: full_catalogue_scan
+
+  dbgap:
+    enabled: true
+    label: dbGaP
+    # dbGaP left Entrez (no `gap` db in einfo as of 2026-08). Discovery therefore
+    # runs through BioProject cross-references plus a documented manual check.
+    mode: via_bioproject
+    manual_search_url: "https://www.ncbi.nlm.nih.gov/gap/advanced_search/?TERM=psoriasis"
+
+  immport:
+    enabled: true
+    label: ImmPort
+    # ImmPort's Data Query API requires an authenticated bearer token, so the
+    # automated path is optional and gated on credentials in .env.
+    mode: authenticated_optional
+    auth_url: https://auth.immport.org/auth/token
+    api: https://api.immport.org/data/query/study/search
+    manual_search_url: "https://www.immport.org/shared/search?filters=&term=psoriasis"
+    queries:
+      - name: psoriasis
+        term: psoriasis
+      - name: hidradenitis
+        term: hidradenitis

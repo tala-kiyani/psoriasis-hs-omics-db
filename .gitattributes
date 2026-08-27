@@ -1,0 +1,15 @@
+# Normalize line endings in the repository to LF. Without this, a Windows checkout
+# rewrites every committed CSV/TSV/JSONL to CRLF, and the exports stop being
+# byte-identical to what `psohs export` produces on Linux — which quietly breaks
+# checksum comparison between runs on different machines.
+* text=auto eol=lf
+
+# Data products: never touched, never converted.
+*.jsonl  text eol=lf
+*.csv    text eol=lf
+*.tsv    text eol=lf
+
+# Binary. `sqlite` and `xlsx` must not be diffed or line-ending-converted.
+*.sqlite binary
+*.xlsx   binary
+*.gz     binary
